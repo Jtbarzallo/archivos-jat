@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -1261,6 +1262,8 @@ class MainActivity : Activity() {
         ops.add("ℹ️  Detalles" to { detalles(sel) })
         ops.add("☑️  Seleccionar todo / ninguno" to { seleccionarTodo() })
         if (uno && f.isFile) ops.add("📲  Abrir con…" to { abrir(f, true) })
+        val canciones = sel.filter { Reconocer.esAudio(it) }
+        if (canciones.isNotEmpty()) ops.add("🎵  Poner nombre real a ${if (canciones.size == 1) "la canción" else "las ${canciones.size} canciones"}" to { reconocerCanciones(canciones) })
         if (uno && f.isDirectory) ops.add("⭐  Agregar a favoritos" to { agregarFavorito(f) })
         val padre = f.parentFile
         if (actual is Vista.Lista && uno && padre != null) ops.add("📂  Ir a la carpeta donde está" to { ir(Vista.Carpeta(padre)) })
@@ -1354,6 +1357,9 @@ class MainActivity : Activity() {
                 ops.add("➕  Nueva carpeta" to { nuevaCarpeta(v.dir) })
                 ops.add("↕️  Ordenar por…" to { elegirOrden() })
                 ops.add("☑️  Seleccionar todo" to { seleccionarTodo() })
+                ops.add("🎵  Poner nombre real a las canciones de aquí" to {
+                    reconocerCanciones((v.dir.listFiles() ?: emptyArray()).filter { Reconocer.esAudio(it) }.sortedBy { it.name.lowercase() })
+                })
                 val favs = Datos.favoritos(this)
                 if (favs.contains(v.dir.path)) ops.add("⭐  Quitar de favoritos" to {
                     Datos.setFavoritos(this, favs.filter { it != v.dir.path })
@@ -1380,8 +1386,134 @@ class MainActivity : Activity() {
                 ops.add("🔥  Vaciar papelera" to { vaciarPapelera() })
             }
         }
+        if (Datos.ultimoLote() != null) ops.add("↩️  Deshacer el último cambio de nombres de canciones" to { deshacerRenombrado() })
+        ops.add("🔑  Clave de AcoustID (reconocer canciones)" to { cambiarClave() })
         ops.add("🔠  Tamaño de letra" to { elegirLetra() })
         elegir(null, ops)
+    }
+
+    // =====================================================================
+    // Canciones: reconocerlas y ponerles su nombre real
+    // =====================================================================
+
+    private fun reconocerCanciones(archivos: List<File>) {
+        val audios = archivos.filter { Reconocer.esAudio(it) }
+        if (audios.isEmpty()) {
+            aviso("En esta carpeta no hay canciones.")
+            return
+        }
+        if (Datos.claveAcoustid(this).isEmpty()) {
+            cambiarClave { reconocerCanciones(audios) }
+            return
+        }
+        var res: Reconocer.Resultado? = null
+        conProgreso("🎵 Reconociendo canciones", { avance, cancelado ->
+            res = Reconocer.revisar(this, audios, avance, cancelado)
+        }) { error ->
+            val r = res
+            if (r == null) aviso(error ?: "No se pudo revisar las canciones.") else mostrarPropuestas(r)
+        }
+    }
+
+    private fun mostrarPropuestas(r: Reconocer.Resultado) {
+        val resumen = StringBuilder()
+        if (r.yaBien > 0) resumen.append("✔ ${r.yaBien} ya tenían su nombre correcto.\n")
+        if (r.sinReconocer.isNotEmpty()) resumen.append("❓ ${r.sinReconocer.size} no se pudieron reconocer y se quedan como están.\n")
+        if (r.avisoError != null) resumen.append("⚠️ ${r.avisoError}\n")
+        if (r.propuestas.isEmpty()) {
+            aviso(if (resumen.isEmpty()) "No encontré nombres nuevos para estas canciones." else resumen.toString().trim())
+            return
+        }
+        val caja = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+        }
+        caja.addView(TextView(this).apply {
+            text = "Revise los nombres nuevos. Quite la marca a los que no quiera cambiar." +
+                if (resumen.isNotEmpty()) "\n\n" + resumen.toString().trim() else ""
+            setTextColor(TENUE)
+            tam(15f)
+            setPadding(0, 0, 0, dp(10))
+        })
+        val marcas = r.propuestas.map { p ->
+            CheckBox(this).apply {
+                isChecked = true
+                text = "${p.archivo.name}\n➜ ${p.nuevoNombre}\n(${p.deDonde})"
+                setTextColor(TEXTO)
+                tam(16f)
+                setPadding(dp(6), dp(10), 0, dp(10))
+            }.also { caja.addView(it) }
+        }
+        val scroll = ScrollView(this).apply { addView(caja) }
+        AlertDialog.Builder(this, TEMA_DIALOGO)
+            .setTitle("🎵 Nombres encontrados: ${r.propuestas.size}")
+            .setView(scroll)
+            .setPositiveButton("Cambiar nombres") { _, _ ->
+                aplicarNombres(r.propuestas.filterIndexed { i, _ -> marcas[i].isChecked })
+            }
+            .setNegativeButton("Cancelar", null)
+            .show().agrandar()
+    }
+
+    private fun aplicarNombres(lista: List<Reconocer.Propuesta>) {
+        if (lista.isEmpty()) return
+        val cambios = ArrayList<Pair<String, String>>()
+        var fallos = 0
+        for (p in lista) {
+            val destino = File(p.archivo.parentFile, p.nuevoNombre)
+            if (!destino.exists() && p.archivo.renameTo(destino)) cambios.add(p.archivo.path to destino.path)
+            else fallos++
+        }
+        Datos.registrarRenombrados(cambios)
+        val mapa = cambios.associate { File(it.first) to File(it.second) }
+        (actual as? Vista.Lista)?.let { v -> v.resultado = v.resultado?.map { mapa[it] ?: it } }
+        escanear(cambios.flatMap { listOf(it.first, it.second) })
+        seleccion.clear()
+        refrescar()
+        aviso(
+            "✅ Se cambió el nombre de ${cambios.size} canci${if (cambios.size == 1) "ón" else "ones"}." +
+                (if (fallos > 0) "\n⚠️ $fallos no se pudieron cambiar." else "") +
+                "\n\nSi quiere volver a los nombres anteriores: ⋮ → ↩️ Deshacer el último cambio de nombres de canciones."
+        )
+    }
+
+    private fun deshacerRenombrado() {
+        val (fecha, cambios) = Datos.ultimoLote() ?: return
+        confirmar(
+            "¿Volver a poner el nombre anterior a ${cambios.size} canci${if (cambios.size == 1) "ón" else "ones"} (cambiadas el ${Tipos.fecha(fecha)})?",
+            "Deshacer"
+        ) {
+            val rutas = ArrayList<String>()
+            var hechos = 0
+            val mapa = HashMap<File, File>()
+            for ((de, a) in cambios) {
+                val nuevo = File(a)
+                val viejo = File(de)
+                if (nuevo.exists() && !viejo.exists() && nuevo.renameTo(viejo)) {
+                    hechos++
+                    rutas.add(a); rutas.add(de)
+                    mapa[nuevo] = viejo
+                }
+            }
+            Datos.quitarUltimoLote()
+            (actual as? Vista.Lista)?.let { v -> v.resultado = v.resultado?.map { mapa[it] ?: it } }
+            escanear(rutas)
+            refrescar()
+            aviso("↩️ Se devolvió el nombre anterior a $hechos canci${if (hechos == 1) "ón" else "ones"}." +
+                if (hechos < cambios.size) "\n${cambios.size - hechos} ya no estaban o se habían movido." else "")
+        }
+    }
+
+    private fun cambiarClave(despues: (() -> Unit)? = null) {
+        val actualClave = Datos.claveAcoustid(this)
+        if (despues != null) toast("Para reconocer canciones por el sonido, pegue la clave de AcoustID de la app Archivos JAT.")
+        pedirTexto("Clave de AcoustID", actualClave, "Guardar", actualClave.length) { nueva ->
+            Datos.setClaveAcoustid(this, nueva)
+            if (nueva.isNotBlank()) {
+                toast("Clave guardada.")
+                despues?.invoke()
+            }
+        }
     }
 
     private fun irInicio() {

@@ -11,8 +11,19 @@
       cambiar nombre, nueva carpeta, detalles (tamaño de carpetas), abrir / abrir con…,
       instalar APK, Papelera JAT (recuperar, borrar para siempre, se vacía sola a los 30 días),
       letra grande ajustable (5 tamaños), nombres en negrita.
+- [x] v1.1 (2026-11-22): 🎵 Poner nombre real a las canciones (pedido de Jorge: las canciones de
+      Música › Telegram se llaman con números, ej. 1_4954083001697829653.mp3). Primero usa el título y
+      artista guardados dentro del archivo; si no tiene, escucha hasta 2 minutos, saca la huella del
+      sonido (Chromaprint, pasado a Java y comprobado contra las pruebas oficiales) y la busca en
+      AcoustID. Muestra la lista "nombre viejo ➜ nombre nuevo" para confirmar antes de cambiar.
+      Se usa en ⋮ de una carpeta ("Poner nombre real a las canciones de aquí") o seleccionando
+      canciones → Más. Botón para deshacer el último cambio. La clave de AcoustID (app "Archivos JAT"
+      en acoustid.org) la pega Jorge en la app la primera vez; no va en el código porque el repositorio
+      es público. Se cambia en ⋮ → 🔑 Clave de AcoustID.
 
 ## Pendiente / ideas
+- [ ] Escribir también el título y artista dentro del archivo (etiquetas) al reconocer la canción.
+- [ ] Cuando AcoustID da varias canciones posibles, dejar elegir a mano.
 - [ ] Comprimir y descomprimir .zip.
 - [ ] Vista en cuadrícula para fotos.
 - [ ] Limpieza: encontrar archivos duplicados.
@@ -24,3 +35,7 @@
   Respaldo (regla JAT): favoritos y ajustes en Descargas/ArchivosJAT/respaldo_archivos_jat.json,
   se recuperan solos al reinstalar. Lo borrado va a la carpeta PapeleraJAT (memoria interna)
   con su índice indice.json dentro, así sobrevive aunque se desinstale la app.
+- 2026-11-22: v1.1 reconocer canciones y ponerles su nombre real "Artista - Título".
+  Respaldo (regla JAT): cada cambio de nombre se guarda en Descargas/ArchivosJAT/canciones_renombradas.json
+  (y una copia legible en canciones_renombradas.txt), así se puede deshacer aunque se reinstale la app.
+  La clave de AcoustID también va en respaldo_archivos_jat.json.

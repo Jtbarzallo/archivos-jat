@@ -53,6 +53,70 @@ object Datos {
         guardarRespaldo(c)
     }
 
+    /** Clave de AcoustID para reconocer canciones por el sonido (la pega Jorge en la app; no va en el código). */
+    fun claveAcoustid(c: Context): String = prefs(c).getString("acoustid", "")?.trim() ?: ""
+    fun setClaveAcoustid(c: Context, v: String) {
+        prefs(c).edit().putString("acoustid", v.trim()).putBoolean("inicializado", true).apply()
+        guardarRespaldo(c)
+    }
+
+    // ---------- registro de canciones renombradas (respaldo para deshacer) ----------
+
+    fun archivoRenombrados(): File = File(carpetaRespaldo(), "canciones_renombradas.json")
+
+    private fun lotes(): JSONArray = try {
+        val f = archivoRenombrados()
+        if (f.exists()) JSONArray(f.readText()) else JSONArray()
+    } catch (ex: Exception) { JSONArray() }
+
+    private fun guardarLotes(a: JSONArray) {
+        try {
+            carpetaRespaldo().mkdirs()
+            val tmp = File(carpetaRespaldo(), "canciones_renombradas.tmp")
+            tmp.writeText(a.toString(1))
+            if (!tmp.renameTo(archivoRenombrados())) {
+                archivoRenombrados().writeText(a.toString(1))
+                tmp.delete()
+            }
+        } catch (ex: Exception) { }
+    }
+
+    /** Guarda cada cambio de nombre (ruta vieja → ruta nueva) para poder deshacerlo. */
+    fun registrarRenombrados(cambios: List<Pair<String, String>>) {
+        if (cambios.isEmpty()) return
+        val a = lotes()
+        val lote = JSONObject()
+        lote.put("fecha", System.currentTimeMillis())
+        val arr = JSONArray()
+        for ((de, aa) in cambios) arr.put(JSONObject().put("de", de).put("a", aa))
+        lote.put("cambios", arr)
+        a.put(lote)
+        guardarLotes(a)
+        try {
+            File(carpetaRespaldo(), "canciones_renombradas.txt").appendText(
+                "\n=== " + Tipos.fecha(System.currentTimeMillis()) + " ===\n" +
+                    cambios.joinToString("\n") { (de, aa) -> File(de).name + "  →  " + File(aa).name + "   (" + (File(aa).parent ?: "") + ")" } + "\n"
+            )
+        } catch (ex: Exception) { }
+    }
+
+    /** Último grupo de canciones renombradas: (fecha, lista de cambios). */
+    fun ultimoLote(): Pair<Long, List<Pair<String, String>>>? {
+        val a = lotes()
+        if (a.length() == 0) return null
+        val o = a.getJSONObject(a.length() - 1)
+        val arr = o.getJSONArray("cambios")
+        val l = (0 until arr.length()).map { arr.getJSONObject(it).let { x -> x.getString("de") to x.getString("a") } }
+        return o.optLong("fecha") to l
+    }
+
+    fun quitarUltimoLote() {
+        val a = lotes()
+        if (a.length() == 0) return
+        a.remove(a.length() - 1)
+        guardarLotes(a)
+    }
+
     fun guardarRespaldo(c: Context) {
         try {
             val p = prefs(c)
@@ -63,6 +127,7 @@ object Datos {
             o.put("letra", p.getFloat("letra", 1.15f).toDouble())
             o.put("orden", p.getInt("orden", 0))
             o.put("ocultos", p.getBoolean("ocultos", false))
+            o.put("acoustid", p.getString("acoustid", "") ?: "")
             val dir = carpetaRespaldo()
             dir.mkdirs()
             val tmp = File(dir, "respaldo_archivos_jat.tmp")
@@ -91,6 +156,7 @@ object Datos {
                 .putFloat("letra", o.optDouble("letra", 1.15).toFloat())
                 .putInt("orden", o.optInt("orden", 0))
                 .putBoolean("ocultos", o.optBoolean("ocultos", false))
+                .putString("acoustid", o.optString("acoustid", ""))
                 .putBoolean("inicializado", true)
                 .apply()
             true
