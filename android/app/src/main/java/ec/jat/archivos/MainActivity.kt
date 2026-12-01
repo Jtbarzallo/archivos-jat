@@ -289,7 +289,7 @@ class MainActivity : Activity() {
         raiz.addView(contenedor, LinearLayout.LayoutParams(-1, 0, 1f))
         raiz.addView(barraPegar)
         raiz.addView(barraSel)
-        setContentView(raiz)
+        Firma.poner(this, raiz, FONDO, TEXTO)
     }
 
     // =====================================================================
